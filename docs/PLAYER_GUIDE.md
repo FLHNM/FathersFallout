@@ -23,17 +23,20 @@ Everything you need to install, host and join. The same guide ships in the downl
 
 ## 2. Install (about 2 minutes)
 
-1. Download the zip from [Releases](https://github.com/FLHNM/FathersFallout/releases) and unzip it anywhere (Desktop is fine).
+1. Download the zip from [Releases](https://github.com/FLHNM/FathersFallout/releases) and **extract** it anywhere (Desktop is fine):
+   right-click → **Extract All**. Don't run the launcher from inside the zip, and keep `FathersFallout.exe`
+   next to its `mod` and `server` folders.
 2. Open **`FathersFallout.exe`**. If Windows says *"Windows protected your PC"*, click
    **More info → Run anyway** (see the [FAQ](FAQ.md#windows-says-windows-protected-your-pc) for why).
 3. **SYSTEM CHECK** shows what's installed. Anything marked `[!!]` has a download link:
-   - **F4SE:** `f4se_loader.exe` + `f4se_1_11_240.dll` next to `Fallout4.exe`, and its
+   - **F4SE** (Nexus or f4se.silverlock.org, same files): `f4se_loader.exe` + `f4se_1_11_240.dll` next to `Fallout4.exe`, and its
      `Data\Scripts` folder into your Fallout 4 `Data` folder.
    - **Address Library:** the `.bin` file into `Data\F4SE\Plugins`.
    - **Menu Framework:** its `F4SE`, `Interface` and `Scripts` folders into `Data`.
    - Game not found? Press **[ GAME FOLDER ]** and pick the folder with `Fallout4.exe`.
 4. Press **[ INSTALL / UPDATE FATHERSFALLOUT ]** (PLAY also does this every time).
    *Access denied?* Right-click `FathersFallout.exe` → **Run as administrator**, once.
+   *A file is missing?* The launcher's message line says why - see the [FAQ](FAQ.md#install-says-f4mpclientdll-or-another-file-is-missing).
 5. You need a save of your own. No save yet? Start Fallout 4 normally, choose New, walk out of
    Vault 111, save, quit, and come back to the launcher.
 

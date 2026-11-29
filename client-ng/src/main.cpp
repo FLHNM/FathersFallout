@@ -345,7 +345,10 @@ namespace F4MP
     // The host turned us away for a reason another try won't fix (end reasons from the server / Steam relay).
     static bool IsRefusal(const std::string& a_err)
     {
-        for (const char* r : { "password", "Server full", "Protocol version", "FathersFallout version", "only lets Steam friends", "Too many connections" })
+        // "This host is playing ..." (campaign vs Wasteland Wars) was missing: the guest got 3 retries and then
+        // "check the host's IP", while the host had answered and said which mode to pick (Update 30).
+        for (const char* r : { "password", "Server full", "Protocol version", "FathersFallout version", "only lets Steam friends",
+                               "Too many connections", "This host is playing" })
             if (a_err.find(r) != std::string::npos) return true;
         return false;
     }
@@ -438,8 +441,13 @@ namespace F4MP
                         std::thread([]() { StopLocalServer(); std::this_thread::sleep_for(std::chrono::seconds(1)); ConnectNow(2); }).detach();
                     } else if (err.find("Wrong password") != std::string::npos) {
                         Notify("FathersFallout: wrong password for " + net.GetTarget() + " - ask the host for it and type it in the launcher (or F1 > Play together)");
-                    } else if (err.find("uses a password") != std::string::npos) {
+                    } else if (err.find("uses a password") != std::string::npos || err.find("This host is playing") != std::string::npos) {
                         Notify("FathersFallout: " + err);
+                    } else if (err.find("FathersFallout version") != std::string::npos || err.find("Protocol version") != std::string::npos) {
+                        // Protocol numbers mean nothing to players: say it in words (the numbers stay in the log).
+                        REX::INFO("[FathersFallout] refused by {}: {}", net.GetTarget(), err);
+                        Notify("FathersFallout: you and the host are on different FathersFallout updates - everyone needs the same one "
+                               "(latest: github.com/FLHNM/FathersFallout/releases)");
                     } else {
                         Notify("FathersFallout: " + net.GetTarget() + " turned us away: " + err);
                     }

@@ -33,8 +33,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("FatherLamb")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 FatherLamb")]
 [assembly: AssemblyTrademark("FathersFallout and FatherLamb are names reserved by FatherLamb")]
-[assembly: AssemblyVersion("0.29.0.0")]
-[assembly: AssemblyFileVersion("0.29.0.0")]
+[assembly: AssemblyVersion("0.30.0.0")]
+[assembly: AssemblyFileVersion("0.30.0.0")]
 
 namespace F4MPLauncher
 {
@@ -81,6 +81,7 @@ namespace F4MPLauncher
     {
         public string Label, Detail, Url;
         public bool Ok;
+        public bool Hard;    // a failure even on a row that is normally only a warning (the launcher's own files missing)
         public Action Fix;   // a [ FIX > ] link instead of DOWNLOAD (the launcher can repair it itself)
     }
 
@@ -272,7 +273,8 @@ namespace F4MPLauncher
             BuildUi();
             LoadSettings();
             Refresh2();
-            Say("WELCOME, VAULT DWELLER. PICK A SAVE AND PRESS PLAY.");
+            string problem = PackageProblem();
+            Say(problem ?? "WELCOME, VAULT DWELLER. PICK A SAVE AND PRESS PLAY.");
             blink.Interval = 30;
             blink.Tick += delegate { Tick(); };
             blink.Start();
@@ -471,12 +473,13 @@ namespace F4MPLauncher
 
             status.AutoSize = false; status.BackColor = Color.Transparent; status.ForeColor = Pip.Green;
             status.Font = Pip.Font(10f, FontStyle.Regular);
-            Place(status, x, 544, right - x - 240, 48);
+            Place(status, x, 540, right - x - 240, 88);   // 4 lines: the fix-it messages are long
         }
 
         bool viaSteam = true;
 
         const string CampaignHint = "NO SAVE OF YOUR OWN YET? START FALLOUT 4, CHOOSE NEW, LEAVE VAULT 111, SAVE.";
+        const string IntroHint = "LV 1 IN VAULT 111? CO-OP ONLY STARTS ONCE YOU'VE WALKED OUT OF THE VAULT AND SAVED.";
         const string WarsHint = "WARS HAS ITS OWN CHARACTERS AND SAVES. FIRST TIME: + START A NEW WAR.";
 
         // Campaign co-op or Wasteland Wars. Each has its own port and its own saves in the list.
@@ -541,6 +544,7 @@ namespace F4MPLauncher
                                               : "WORLD OWNER'S SAVE IS THE SHARED WORLD. EMPTY = FIRST PLAYER IN HOSTS. JOIN BY IP.")
                                       : (wars ? WarsHint : CampaignHint);
             saveHint.ForeColor = dedicated || wars ? Pip.Amber : Pip.Dim;
+            if (save != null) PickSave(save);   // keeps the Vault 111 warning when switching join/host
             play.Text = dedicated ? "[ START SERVER ]" : "[  PLAY  ]";
             play.Font = Pip.Font(dedicated ? 14f : 18f, FontStyle.Bold);
             SetVia(viaSteam);
@@ -700,6 +704,64 @@ namespace F4MPLauncher
 
         string BundledDll() { return Path.Combine(baseDir, "mod", "F4MPClient.dll"); }
 
+        // ---------- the launcher's own files ("f4mpclient.dll not found" on INSTALL) ----------
+
+        // Opening FathersFallout.exe from inside the zip in Explorer runs a lone copy from %TEMP%\Temp1_<zip name>\...
+        // without the mod and server folders next to it.
+        bool RunningFromZip()
+        {
+            string d = baseDir.ToLowerInvariant();
+            // Explorer: ...\Temp\Temp1_<name>.zip\, 7-Zip: ...\Temp\7zO<random>\.
+            return d.Contains(".zip\\") || d.Contains("\\temp1_") || d.Contains("\\7zo");
+        }
+
+        // Null when everything the launcher ships with is there, else what happened and how to fix it.
+        string PackageProblem()
+        {
+            if (File.Exists(BundledDll())) return null;
+            if (RunningFromZip())
+                return "YOU'RE RUNNING THE LAUNCHER FROM INSIDE THE ZIP. CLOSE THIS, RIGHT-CLICK THE ZIP > EXTRACT ALL, AND OPEN FATHERSFALLOUT.EXE IN THE NEW FOLDER.";
+            if (!Directory.Exists(Path.Combine(baseDir, "mod")))
+                return "NO 'MOD' FOLDER NEXT TO FATHERSFALLOUT.EXE. KEEP THE EXE IN ITS UNZIPPED FOLDER (FOR A DESKTOP ICON USE RIGHT-CLICK > SEND TO > DESKTOP).";
+            return "MOD\\F4MPCLIENT.DLL IS GONE - YOUR ANTIVIRUS PROBABLY TOOK IT (FALSE ALARM). RESTORE IT FROM QUARANTINE, OR ALLOW THE FOLDER AND EXTRACT AGAIN.";
+        }
+
+        string PackageProblemShort()
+        {
+            if (RunningFromZip()) return "RUN FROM THE ZIP - EXTRACT IT FIRST";
+            if (!Directory.Exists(Path.Combine(baseDir, "mod"))) return "NO 'MOD' FOLDER NEXT TO THE LAUNCHER";
+            return "MOD FILE MISSING - ANTIVIRUS?";
+        }
+
+        // Why F4SE isn't where the game needs it (f4se_loader.exe + f4se_1_11_240.dll next to Fallout4.exe).
+        string F4seProblem()
+        {
+            try {
+                bool loader = File.Exists(Path.Combine(gameDir, "f4se_loader.exe"));
+                if (loader && Directory.GetFiles(gameDir, "f4se_1_10_*.dll").Length > 0)
+                    return "OLD F4SE (FOR 1.10) - GET THE 1.11.240 ONE";
+                if (loader) return "F4SE_1_11_240.DLL MISSING - REINSTALL F4SE";
+                if (File.Exists(Path.Combine(gameDir, "Data", "f4se_loader.exe")))
+                    return "IN DATA - MOVE IT NEXT TO FALLOUT4.EXE";
+                foreach (string sub in Directory.GetDirectories(gameDir))
+                    if (File.Exists(Path.Combine(sub, "f4se_loader.exe")))
+                        return "IN " + Path.GetFileName(sub).ToUpper() + " - MOVE FILES UP 1 FOLDER";
+            } catch { }
+            return "MISSING - LOADER + DLL GO NEXT TO FALLOUT4.EXE";
+        }
+
+        string AddressLibraryProblem(string plugins)
+        {
+            try {
+                if (Directory.Exists(plugins) && Directory.GetFiles(plugins, "version-1-10-*.bin").Length > 0)
+                    return "OLD VERSION (1.10) - GET THE 1.11.240 .BIN";
+                foreach (string d in new[] { gameDir, Path.Combine(gameDir, "Data"), Path.Combine(gameDir, "Data", "F4SE") })
+                    if (File.Exists(Path.Combine(d, "version-1-11-240-0.bin")))
+                        return "WRONG FOLDER - .BIN GOES IN DATA\\F4SE\\PLUGINS";
+            } catch { }
+            return "MISSING - .BIN GOES IN DATA\\F4SE\\PLUGINS";
+        }
+
         static string Hash(string file)
         {
             using (var sha = SHA1.Create()) using (var f = File.OpenRead(file))
@@ -722,10 +784,12 @@ namespace F4MPLauncher
             add("FALLOUT 4", rightVer, !game ? "NOT FOUND - USE [ GAME FOLDER ]" : ver, null);
             if (!game) return list;
             bool f4se = File.Exists(Path.Combine(gameDir, "f4se_loader.exe")) && File.Exists(Path.Combine(gameDir, "f4se_1_11_240.dll"));
-            add("F4SE", f4se, f4se ? "INSTALLED" : "MISSING - LOADER + DLL GO NEXT TO FALLOUT4.EXE", "https://f4se.silverlock.org/");
+            // Any copy of F4SE works (Nexus or f4se.silverlock.org: the same files). What goes wrong is where it
+            // was unzipped, or an old build.
+            add("F4SE", f4se, f4se ? "INSTALLED" : F4seProblem(), "https://f4se.silverlock.org/");
             string plugins = Path.Combine(gameDir, "Data", "F4SE", "Plugins");
             bool addr = File.Exists(Path.Combine(plugins, "version-1-11-240-0.bin")) || ModOrganizer();
-            add("ADDRESS LIBRARY", addr, addr ? "INSTALLED" : "MISSING - .BIN GOES IN DATA\\F4SE\\PLUGINS",
+            add("ADDRESS LIBRARY", addr, addr ? "INSTALLED" : AddressLibraryProblem(plugins),
                 "https://www.nexusmods.com/fallout4/mods/47327");
             bool menu = File.Exists(Path.Combine(plugins, "F4SEMenuFramework.dll")) || ModOrganizer();
             add("MENU FRAMEWORK", menu, menu ? "INSTALLED" : "MISSING - F4SE, INTERFACE, SCRIPTS INTO DATA",
@@ -733,8 +797,14 @@ namespace F4MPLauncher
             string installed = Path.Combine(PluginsDir(), "F4MPClient.dll");
             bool have = File.Exists(installed), bundled = File.Exists(BundledDll());
             bool current = have && bundled && Hash(installed) == Hash(BundledDll());
-            add("FATHERSFALLOUT", current, !have ? "NOT INSTALLED - PLAY INSTALLS IT" :
-                (current ? "UP TO DATE" : (bundled ? "OLDER VERSION - PLAY UPDATES IT" : "INSTALLED")), null);
+            if (!bundled) {
+                // The launcher's own files aren't there: run from inside the zip, the exe moved out of its folder,
+                // or an antivirus took the DLL. PLAY can't fix that, so it's a failure, not a warning.
+                var c = add("FATHERSFALLOUT", false, PackageProblemShort(), null);
+                c.Hard = true;
+            } else
+                add("FATHERSFALLOUT", current, !have ? "NOT INSTALLED - PLAY INSTALLS IT" :
+                    (current ? "UP TO DATE" : "OLDER VERSION - PLAY UPDATES IT"), null);
             var extra = ExtraPlugins();
             add("MOD LIST", extra.Count == 0, extra.Count == 0 ? "GAME + DLC ONLY (MATCHES THE HOST)" :
                 "EXTRA: " + string.Join(", ", extra.Take(3)).ToUpper() + (extra.Count > 3 ? " ..." : "") + " - HOST NEEDS THE SAME", null);
@@ -897,6 +967,12 @@ namespace F4MPLauncher
         {
             save = s;
             saveButton.Text = s == null ? "[ NO SAVES FOUND ]" : "[ " + s + "  ▼ ]";
+            // Co-op only starts once the character has left Vault 111 (the mod refuses intro saves). A level 1 save
+            // in the vault is often one of those: say so here, before the game has loaded for a minute.
+            if (saveHint == null || wars || dedicated) return;
+            bool intro = s != null && !s.NewWar && s.Level <= 1 && (s.Location ?? "").IndexOf("Vault 111", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (intro) { saveHint.Text = IntroHint; saveHint.ForeColor = Pip.Amber; }
+            else if (saveHint.Text == IntroHint) { saveHint.Text = CampaignHint; saveHint.ForeColor = Pip.Dim; }
         }
 
         // ---------- actions ----------
@@ -909,7 +985,7 @@ namespace F4MPLauncher
             foreach (var c in RunChecks()) {
                 // Things PLAY fixes by itself (the mod's version) or that only might matter (extra mods)
                 // are warnings, not failures.
-                bool soft = c.Label == "FATHERSFALLOUT" || c.Label == "MOD LIST" || c.Label == "LOAD SETTINGS";
+                bool soft = !c.Hard && (c.Label == "FATHERSFALLOUT" || c.Label == "MOD LIST" || c.Label == "LOAD SETTINGS");
                 var mark = AddText(c.Ok ? "[ OK ]" : (soft ? "[ !! ]" : "[FAIL]"), x, y, c.Ok ? Pip.Green : Pip.Amber, 10f);
                 var label = AddText(c.Label.PadRight(16, '.'), x + 64, y, c.Ok ? Pip.Mid : Pip.Amber, 10f);
                 var detail = AddText(c.Detail, x + 220, y, c.Ok ? Pip.Green : Pip.Amber, 10f);
@@ -938,7 +1014,7 @@ namespace F4MPLauncher
         {
             try {
                 if (!File.Exists(BundledDll())) {
-                    if (tell) Say("THE LAUNCHER'S 'MOD' FOLDER IS MISSING F4MPCLIENT.DLL.");
+                    Say(PackageProblem() ?? "THE LAUNCHER'S 'MOD' FOLDER IS MISSING F4MPCLIENT.DLL.");
                     return false;
                 }
                 Directory.CreateDirectory(PluginsDir());
@@ -1012,24 +1088,52 @@ namespace F4MPLauncher
             // The game rewrites its log on every start, so a player who relaunched after a crash only sent
             // the new session: since Update 24 the one before is kept as FathersFallout-previous.log.
             string previous = Path.Combine(dir, "FathersFallout-previous.log");
-            if (!File.Exists(log) && !File.Exists(previous)) { Say("NO CO-OP LOG YET - PLAY A SESSION FIRST (THE LOG IS MADE WHEN THE GAME STARTS)."); return; }
+            // No log yet (the game never started with the mod): the setup report alone still says why.
+            bool noLog = !File.Exists(log) && !File.Exists(previous);
             try {
                 string text = "";
+                if (noLog) text += "===== NO CO-OP LOG YET (the game hasn't run with FathersFallout on this PC) =====\r\n";
+                string f4seLog = Path.Combine(dir, "f4se_loader.log");
+                if (File.Exists(f4seLog))
+                    text += "===== F4SE LOADER LOG (" + File.GetLastWriteTime(f4seLog).ToString("yyyy-MM-dd HH:mm") + ") =====\r\n" + ReadShared(f4seLog) + "\r\n\r\n";
                 if (File.Exists(log))
                     text += "===== LATEST SESSION (" + File.GetLastWriteTime(log).ToString("yyyy-MM-dd HH:mm") + ") =====\r\n" + ReadShared(log) + "\r\n";
                 if (File.Exists(previous))
                     text += "\r\n===== SESSION BEFORE THAT (" + File.GetLastWriteTime(previous).ToString("yyyy-MM-dd HH:mm") + ") =====\r\n" + ReadShared(previous);
-                text = CleanLog(text);
+                // The setup report goes in after cleaning: it has no personal details, and the IP filter took the
+                // game version (1.11.240.0 looks like an address) - the line install reports need most.
+                text = SetupReport() + "\r\n" + CleanLog(text);
                 string outFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                     "FathersFallout-log-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".txt");
                 File.WriteAllText(outFile, "FathersFallout log for a bug report (personal details removed by the launcher)\r\n" +
                     "Launcher " + Assembly.GetExecutingAssembly().GetName().Version + "\r\n\r\n" + text);
                 Process.Start("explorer.exe", "/select,\"" + outFile + "\"");
                 try { Process.Start(new ProcessStartInfo(IssuesUrl) { UseShellExecute = true }); } catch { }
-                Say("LOG SAVED TO YOUR DESKTOP WITH PERSONAL INFO REMOVED. ATTACH IT TO THE BUG REPORT PAGE THAT JUST OPENED.");
+                Say(noLog ? "SETUP REPORT SAVED TO YOUR DESKTOP (NO GAME LOG YET). ATTACH IT TO THE BUG REPORT PAGE THAT JUST OPENED."
+                          : "LOG SAVED TO YOUR DESKTOP WITH PERSONAL INFO REMOVED. ATTACH IT TO THE BUG REPORT PAGE THAT JUST OPENED.");
             } catch (Exception e) {
                 Say("COULDN'T COPY THE LOG: " + e.Message.ToUpper());
             }
+        }
+
+        // What the launcher sees on this PC, at the top of every shared log: most install reports are answered by it.
+        string SetupReport()
+        {
+            var sb = new StringBuilder("===== SETUP (what the launcher sees) =====\r\n");
+            try {
+                foreach (var c in RunChecks())
+                    sb.Append((c.Ok ? "[ OK ] " : (c.Hard || !(c.Label == "FATHERSFALLOUT" || c.Label == "MOD LIST" || c.Label == "LOAD SETTINGS")) ? "[FAIL] " : "[ !! ] ") +
+                              c.Label.PadRight(16) + c.Detail + "\r\n");
+                sb.Append("Mode: " + (wars ? "Wasteland Wars" : "Campaign") + ", " +
+                          (dedicated ? "dedicated server" : hostOpt.Selected ? "host" : viaSteam ? "join through Steam" : "join by IP") + "\r\n");
+                sb.Append("Copy: " + (SteamGame() ? "Steam" : "not Steam (GOG?)") + ", Mod Organizer: " + (ModOrganizer() ? "yes" : "no") + "\r\n");
+                sb.Append("Launcher files: mod dll " + (File.Exists(BundledDll()) ? "present" : "MISSING") +
+                          ", server " + (File.Exists(ServerExe()) ? "present" : "MISSING") +
+                          (RunningFromZip() ? ", RUN FROM INSIDE THE ZIP / TEMP FOLDER" : "") + "\r\n");
+                var extra = ExtraPlugins();
+                sb.Append("Extra plugins (" + extra.Count + "): " + string.Join(", ", extra) + "\r\n");
+            } catch (Exception e) { sb.Append("(setup check failed: " + e.Message + ")\r\n"); }
+            return sb.ToString();
         }
 
         static string ReadShared(string path)
@@ -1113,7 +1217,13 @@ namespace F4MPLauncher
             if (!host && viaSteam && !SteamGame()) { Say("THIS COPY OF FALLOUT 4 ISN'T ON STEAM (GOG?): CHOOSE BY IP."); return; }
             if (!host && !viaSteam && ip.Box.Text.Trim() == "") { Say("TYPE THE HOST'S IP ADDRESS."); return; }
             if (password.Box.Text.Length > 31) { Say("THE PASSWORD CAN BE 31 CHARACTERS AT MOST."); return; }
-            var failed = RunChecks().Where(c => !c.Ok && c.Label != "MOD LIST" && c.Label != "FATHERSFALLOUT" && c.Label != "LOAD SETTINGS").ToList();
+            string problem = PackageProblem();
+            if (problem != null) { Say(problem); return; }
+            if (host && !File.Exists(ServerExe())) {
+                Say("SERVER\\FATHERSFALLOUTSERVER.EXE IS GONE (HOSTS NEED IT) - ANTIVIRUS? RESTORE IT FROM QUARANTINE, OR EXTRACT THE ZIP AGAIN.");
+                return;
+            }
+            var failed = RunChecks().Where(c => !c.Ok && (c.Hard || (c.Label != "MOD LIST" && c.Label != "FATHERSFALLOUT" && c.Label != "LOAD SETTINGS"))).ToList();
             var wrongGame = failed.FirstOrDefault(c => c.Label == "FALLOUT 4" && c.Detail.Contains("NEEDS"));
             if (wrongGame != null) {
                 Say("FALLOUT 4 IS " + wrongGame.Detail + ": F4SE AND THE MOD ONLY RUN ON 1.11.240 (THE CURRENT STEAM VERSION). A DOWNGRADED OR OLDER GAME WON'T START.");

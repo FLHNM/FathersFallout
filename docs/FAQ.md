@@ -30,6 +30,24 @@ Small unsigned tools that start games and copy plugins are sometimes flagged by 
 2. [open an issue](https://github.com/FLHNM/FathersFallout/issues/new?template=bug_report.yml) with the antivirus name and the
    exact detection name, so it can be reported to the antivirus maker as a false positive.
 
+## INSTALL says "F4MPClient.dll" (or another file) is missing
+
+Since Update 30 the launcher's message line tells you which of these happened:
+1. **You opened the launcher from inside the zip.** Windows lets you open a zip like a folder, but a
+   program started from there can't see the other files. Right-click the zip → **Extract All**, then
+   open `FathersFallout.exe` in the extracted folder.
+2. **`FathersFallout.exe` was moved on its own** (to the Desktop, for example). Keep it next to its
+   `mod` and `server` folders. For a desktop icon: right-click it → **Send to → Desktop (create shortcut)**.
+3. **Your antivirus removed `mod\F4MPClient.dll`** (or the server). Restore it from quarantine or allow
+   the folder, then extract the zip again - and see the antivirus question above.
+
+## Which F4SE do I need?
+
+Any copy works: the one on Nexus and the one from [f4se.silverlock.org](https://f4se.silverlock.org/)
+are the same files. You need the build for game version **1.11.240**. `f4se_loader.exe` and
+`f4se_1_11_240.dll` go **next to `Fallout4.exe`** (not in `Data`, not in a subfolder) - the launcher
+tells you if they ended up somewhere else.
+
 ## Will it break my save?
 
 As a **host**: your save works like normal. As a **guest**: while connected, your quests are moved
