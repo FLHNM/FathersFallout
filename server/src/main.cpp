@@ -15,6 +15,7 @@
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/sinks/callback_sink.h>
 #include <spdlog/async.h>
 
 #include "ThirdParty/nlohmann/json.hpp"
@@ -36,9 +37,8 @@ static volatile sig_atomic_t g_running = 1;
 static bool g_wars = false;
 static bool g_dedicated = false;   // --dedicated: runs on its own (launcher: DEDICATED SERVER), hands out the host role
 
-void SignalHandler(int signal) {
+void SignalHandler(int) {
     g_running = 0;
-    spdlog::info("[Server] Received signal {}, shutting down...", signal);
 }
 
 int UMain() {
@@ -48,7 +48,16 @@ int UMain() {
 
     // Logs to the console AND (optionally) a file.
     std::vector<spdlog::sink_ptr> sinks;
-    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+    // A paused console must not stall connection callbacks. Drop only old
+    // console copies on overflow. File logging stays independent of this queue.
+    spdlog::init_thread_pool(2048, 1);
+    auto output = std::make_shared<spdlog::async_logger>("server",
+        std::make_shared<spdlog::sinks::stdout_color_sink_mt>(), spdlog::thread_pool(),
+        spdlog::async_overflow_policy::overrun_oldest);
+    sinks.push_back(std::make_shared<spdlog::sinks::callback_sink_mt>(
+        [output](const spdlog::details::log_msg& msg) {
+            output->log(msg.time, msg.source, msg.level, msg.payload);
+        }));
     const std::string& logLoc = Config::getInstance().LogLocation;
     if (!logLoc.empty() && logLoc != "NONE") {
         sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(logLoc, true));
