@@ -2931,7 +2931,11 @@ namespace F4MP
     static void ResumeFight(RE::Actor* a)
     {
         auto* pl = RE::PlayerCharacter::GetSingleton();
-        if (!a || !pl || a->IsDead(false) || a->IsInCombat()) return;
+        if (!a || !pl || a->IsDead(false) || a->IsDisabled() || !a->Get3D() || !Authority::IOwn(a)) return;
+        if (a->IsInCombat()) {
+            auto target = a->currentCombatTarget.get();
+            if (target && !target->IsDead(false) && !target->IsDisabled()) return;
+        }
         std::vector<RE::Actor*> players{ pl };
         for (auto& [pid, fid] : g_bodies) {
             auto* f = RE::TESForm::GetFormByID(fid);
@@ -2941,7 +2945,7 @@ namespace F4MP
         float bestD = 4000.0f * 4000.0f;
         const auto p = a->GetPosition();
         for (auto* t : players) {
-            if (!a->GetHostileToActor(t)) continue;
+            if (t->IsDead(false) || t->IsDisabled() || !a->GetHostileToActor(t)) continue;
             const auto q = t->GetPosition();
             const float d = (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z);
             if (d < bestD) { bestD = d; best = t; }
@@ -2951,12 +2955,14 @@ namespace F4MP
         snprintf(cmd, sizeof(cmd), "%X.startcombat %X", a->GetFormID(), best == pl ? 0x14u : best->GetFormID());
         RE::Console::ExecuteCommand(cmd);
         static int s_logged = 0;
-        if (s_logged++ < 40) REX::INFO("[FathersFallout] NPC {:#x} handed to us mid-fight: back in combat with {:#x}", a->GetFormID(),
+        if (s_logged++ < 40) REX::INFO("[FathersFallout] NPC {:#x} handed to us mid-fight: requested combat with {:#x}", a->GetFormID(),
             best == pl ? 0x14u : best->GetFormID());
     }
 
     static void ReleaseDriven(uint32_t localFid)
     {
+        // Invalidate hit routing before any command can resume local AI.
+        Coop::ReleaseNpcMirror(localFid);
         // Give the NPC its own AI back (we had it on a do-nothing package).
         char cmd[48];
         snprintf(cmd, sizeof(cmd), "%X.evp", localFid);
@@ -3092,6 +3098,15 @@ namespace F4MP
     // user watching Preston and Dogmeat beside a body that stepped right). Bridge f4mp:npcai 0/1 switches
     // (g_npcAiMove, declared with the bridge).
 
+    static bool PreferOtherNpcState(RE::Actor* actor, uint32_t fid, uint32_t owner,
+        const std::unordered_map<uint64_t, Network::NpcStateMsg>& npcs)
+    {
+        const auto elected = Authority::OwnerOf(Authority::SpaceOf(actor), actor->GetPosition());
+        if (!elected || owner == elected) return false;
+        const auto it = npcs.find((uint64_t(elected) << 32) | fid);
+        return it != npcs.end() && !(it->second.flags & Network::kNpcCompanion);
+    }
+
     static void NpcsSync()
     {
         auto& net = Network::NetworkClient::GetInstance();
@@ -3140,8 +3155,11 @@ namespace F4MP
             }
             if (!actor || !actor->Get3D()) continue;          // not loaded here
             if (Authority::IOwn(actor)) continue;             // our area now: it runs on its own AI
-
             const uint32_t local = actor->GetFormID();
+            // A cached packet from the previous owner can outlive a handoff.
+            // Decide before moving the actor, then never drive it twice in a tick.
+            if (!companion && fid < DynamicActors::kRuntimeIdStart &&
+                (seen.contains(local) || PreferOtherNpcState(actor, fid, owner, npcs))) continue;
             seen.insert(local);
             if (!g_drivenOwner.contains(local)) {
                 actor->InitiateDoNothingPackage();

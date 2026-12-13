@@ -28,12 +28,10 @@ namespace F4MP::Authority
 
         std::vector<PlayerArea> g_players;                    // refreshed every tick, includes us
         std::unordered_map<uint32_t, float> g_radius;          // remote loaded radius (from hello)
-        std::unordered_map<uint32_t, uint32_t> g_lastOwner;    // ref FormID -> owner last tick
         std::atomic<uint32_t> g_localSpace{ 0 };
         uint32_t g_hostId = 0;
 
-        // Ownership needs a margin inside the loaded edge (cells at the border may still be
-        // loading) and stickiness so an NPC near a boundary doesn't flip owners every tick.
+        // Prefer the interior of a loaded area over a cell still loading at its edge.
         constexpr float kClaimFraction = 0.85f;
 
         float Dist2(const RE::NiPoint3& a, const RE::NiPoint3& b)
@@ -108,11 +106,17 @@ namespace F4MP::Authority
 
     uint32_t OwnerOf(uint32_t space, const RE::NiPoint3& pos)
     {
-        if (auto* host = Find(HostId()); host && Covers(*host, space, pos, kClaimFraction)) return host->id;
-        uint32_t best = 0;
-        for (auto& p : g_players)
-            if (Covers(p, space, pos, kClaimFraction) && (best == 0 || p.id < best)) best = p.id;
-        return best;
+        // Local ownership history can differ after a pause or teleport. Rank only
+        // current candidates, using the same tie-break even on the outer ring.
+        const auto* host = Find(HostId());
+        for (float fraction : { kClaimFraction, 1.0f }) {
+            if (host && Covers(*host, space, pos, fraction)) return host->id;
+            uint32_t best = 0;
+            for (const auto& p : g_players)
+                if (Covers(p, space, pos, fraction) && (!best || p.id < best)) best = p.id;
+            if (best) return best;
+        }
+        return 0;
     }
 
     bool IOwn(const RE::TESObjectREFR* ref)
@@ -135,27 +139,14 @@ namespace F4MP::Authority
         if (!ref) return false;
         const uint32_t space = SpaceOf(ref);
         const auto pos = ref->GetPosition();
-        const uint32_t fid = ref->GetFormID();
-        uint32_t owner = 0;
-        // Keep the previous owner while it still has the spot loaded at all.
-        if (auto it = g_lastOwner.find(fid); it != g_lastOwner.end()) {
-            if (auto* prev = Find(it->second); prev && Covers(*prev, space, pos, 1.0f)) {
-                const uint32_t fresh = OwnerOf(space, pos);
-                // The host always takes over areas it has loaded.
-                owner = (fresh == HostId()) ? fresh : prev->id;
-            }
-        }
-        if (!owner) owner = OwnerOf(space, pos);
-        if (!owner) owner = MyId();   // nobody else has it loaded: it's ours by definition
-        g_lastOwner[fid] = owner;
-        return owner == MyId();
+        const auto owner = OwnerOf(space, pos);
+        return !owner || owner == MyId();  // preserve local fallback outside known coverage
     }
 
     void Reset()
     {
         g_players.clear();
         g_radius.clear();
-        g_lastOwner.clear();
         g_pausedUntil.clear();
         g_hostId = 0;
     }

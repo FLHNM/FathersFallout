@@ -1610,6 +1610,14 @@ namespace F4MP::Coop
             std::memcpy(name, m.name, sizeof(m.name));
             RE::Actor* npc = DynamicActors::ResolveNpc(m.senderId, m.npcFormId);
             if (!npc || !npc->Get3D() || npc->IsDead(false) || Authority::IOwn(npc)) return;
+            // Ignore a delayed animation only when both the area election and
+            // the currently mirrored state agree on a different sender.
+            if (npc->GetFormID() < DynamicActors::kRuntimeIdStart) {
+                auto it = g_npcOwners.find(npc->GetFormID());
+                if (it != g_npcOwners.end() && it->second.ownerId != m.senderId &&
+                    Clock::now() - it->second.at < std::chrono::seconds(2) &&
+                    it->second.ownerId == Authority::OwnerOf(Authority::SpaceOf(npc), npc->GetPosition())) return;
+            }
             const bool ok = GraphOverride::SendEvent(npc, name);
             static int s_logged = 0, s_idles = 0;
             if (GraphOverride::IsNpcIdleEvent(name) ? s_idles++ < 60 : s_logged++ < 30)
@@ -3043,6 +3051,13 @@ namespace F4MP::Coop
     }
 
     void MarkOurHit(uint32_t localFormId) { g_ourHitAt[localFormId] = Clock::now(); }
+
+    void ReleaseNpcMirror(uint32_t localFid)
+    {
+        g_npcOwners.erase(localFid);
+        g_ourHitAt.erase(localFid);
+        g_deathReported.erase(localFid);
+    }
 
     void ApplyNpcVitals(RE::Actor* actor, uint32_t ownerId, uint32_t formId, float hostHealth, bool hostDead)
     {
