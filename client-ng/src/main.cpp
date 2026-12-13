@@ -1475,8 +1475,7 @@ namespace F4MP
         if (!pl || !tes || !pl->GetParentCell()) return nullptr;
         const RE::NiPoint3 pos = pl->GetPosition();
 
-        // Take the NEWEST match (highest runtime FormID): the actor placeatme just created,
-        // not an older copy such as a test dummy standing nearby.
+        // FormIDs can be reused. Use the ID only as a tie-break after exclusions.
         // Every loaded cell, not only the player's: outside, placeatme near a cell edge puts the actor in the
         // next cell, and the spawn was "not there" three times in a row.
         RE::Actor* found = nullptr;
@@ -1586,7 +1585,29 @@ namespace F4MP
     static std::deque<std::chrono::steady_clock::time_point> g_recentSpawns;
     static bool g_spawnPending = false;
     static uint32_t g_spawnFor = 0;
+    static std::unordered_set<uint32_t> g_beforeSpawn;
     static std::chrono::steady_clock::time_point g_spawnAt;
+
+    static void EndBodySpawn()
+    {
+        g_beforeSpawn.clear();
+        g_spawnPending = false;
+        g_spawnFor = 0;
+    }
+
+    static void RememberExistingBodies(uint32_t baseId)
+    {
+        g_beforeSpawn.clear();
+        auto* pl = RE::PlayerCharacter::GetSingleton();
+        auto* tes = RE::TES::GetSingleton();
+        if (!pl || !tes || !pl->GetParentCell()) return;
+        tes->ForEachReferenceInRange(pl->GetPosition(), 800.0f, [&](RE::TESObjectREFR* ref) {
+            auto* base = ref ? ref->GetObjectReference() : nullptr;
+            if (base && base->GetFormID() == baseId && !ref->IsDeleted() && ref->As<RE::Actor>())
+                g_beforeSpawn.insert(ref->GetFormID());
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+    }
 
     static std::unordered_set<uint32_t> ClaimedFormIds()
     {
@@ -2034,6 +2055,7 @@ namespace F4MP
         auto& net = Network::NetworkClient::GetInstance();
         if (!net.IsConnected()) {
             // Disconnected: remove any body left over.
+            if (g_spawnPending) EndBodySpawn();  // let the orphan sweep run even if we never rejoin
             for (auto& [pid, fid] : g_bodies) {
                 DespawnBody(fid);
             }
@@ -2710,7 +2732,9 @@ namespace F4MP
         if (g_spawnPending) {
             const float waited = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_spawnAt).count();
             if (waited > 0.4f) {
-                RE::Actor* actor = FindNearbyActor(g_spawnBase, ClaimedFormIds());
+                auto exclude = ClaimedFormIds();
+                exclude.insert(g_beforeSpawn.begin(), g_beforeSpawn.end());
+                RE::Actor* actor = FindNearbyActor(g_spawnBase, exclude);
                 // Not there yet: right after a load placeatme took longer
                 // than 0.4 s. Giving up at once let SweepOrphanBodies delete the late body as a "leftover",
                 // and the next spawn the same way: the friend's body flickered out after travelling.
@@ -2723,7 +2747,11 @@ namespace F4MP
                     // The respawn check looks bodies up by FormID; if that can't find this actor
                     // it would be "lost" every tick. Refuse it loudly instead.
                     REX::WARN("[FathersFallout] spawned actor {:#x} not resolvable by FormID; not using it", actor->GetFormID());
-                } else if (actor && remotes.find(g_spawnFor) != remotes.end()) {
+                } else if (actor && !remotes.contains(g_spawnFor)) {
+                    // The player left while placeatme was pending. This reference
+                    // passed both the pre-spawn and currently claimed exclusions.
+                    DespawnBody(actor->GetFormID());
+                } else if (actor) {
                     g_bodies[g_spawnFor] = actor->GetFormID();
                     g_bodyBase[g_spawnFor] = g_spawnBase;
                     GraphOverride::AddBody(actor->GetFormID());   // no Talk prompt from the first frame
@@ -2755,7 +2783,7 @@ namespace F4MP
                     }
                     REX::INFO("[FathersFallout] body assigned to player {} (actor {:#x}), AI calmed, in PlayerFaction", g_spawnFor, actor->GetFormID());
                 }
-                g_spawnPending = false;
+                EndBodySpawn();
             }
             return;  // one spawn at a time
         }
@@ -2796,6 +2824,10 @@ namespace F4MP
                     const bool female = net.GetAppearance(pid, ap) && ap.sex == 1;
                     g_spawnBase = female ? kBodyBaseFemale : kBodyBaseMale;
                 }
+                // This spawn already uses the latest look. Keep changes received
+                // while placeatme is pending for the next restyle pass.
+                Appearance::TakeRespawnRequest(pid);
+                RememberExistingBodies(g_spawnBase);
                 char cmd[64];
                 snprintf(cmd, sizeof(cmd), "player.placeatme %X 1", g_spawnBase);
                 RE::Console::ExecuteCommand(cmd);
