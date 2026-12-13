@@ -34,7 +34,7 @@ namespace F4MP::Authority
     // Whether our game runs this reference. Runtime actors (random encounters...) stay with the game
     // that made them wherever the players go: our copies of another player's are never ours.
     bool IOwn(const RE::TESObjectREFR* ref);
-    // Who has the spot loaded, ignoring the rule above (sticky per reference to avoid edge flicker).
+    // Area election without the runtime actor / companion exceptions.
     bool IOwnArea(const RE::TESObjectREFR* ref);
 
     void Reset();

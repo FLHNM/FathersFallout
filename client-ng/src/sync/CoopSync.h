@@ -66,6 +66,7 @@ namespace F4MP::Coop
 
     // Mirror side of NPC sync: copy the owner's health/death onto a mirrored NPC and forward
     // any damage our player dealt to it to the owner. Called from NpcsSync.
+    void ReleaseNpcMirror(uint32_t localFid);
     void ApplyNpcVitals(RE::Actor* actor, uint32_t ownerId, uint32_t formId, float ownerHealth, bool ownerDead);
 
     // A mirrored NPC's weapon was just swapped to its owner's (the model rebuilt holstered while the game
